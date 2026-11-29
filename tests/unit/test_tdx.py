@@ -8,6 +8,7 @@ synthetic self-consistent quote, because a genuine quote requires a TDX guest.
 
 from __future__ import annotations
 
+import array
 import hashlib
 import os
 import struct
@@ -119,6 +120,15 @@ def test_wrong_expected_mrtd_fails(quote_and_root) -> None:
         )
 
 
+def test_wrong_expected_report_data_fails(quote_and_root) -> None:
+    with pytest.raises(AttestationFailed, match="report data does not match"):
+        verify_tdx_quote(
+            quote_and_root["quote"],
+            trusted_roots=[quote_and_root["root"]],
+            expected_report_data=b"\x99" * 64,
+        )
+
+
 def test_untrusted_root_fails(quote_and_root) -> None:
     stranger = make_ec_cert(
         "x", "x", ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
@@ -147,6 +157,13 @@ def test_non_tdx_tee_type_rejected(quote_and_root) -> None:
 def test_short_quote_rejected() -> None:
     with pytest.raises(AttestationFailed):
         TdxQuote.parse(b"\x00" * 100)
+
+
+def test_parse_rejects_non_v4_before_v4_layout_parsing() -> None:
+    blob = bytearray(SIGNED_LEN + 4)
+    struct.pack_into("<H", blob, 0, 3)
+    with pytest.raises(AttestationFailed, match="unsupported TDX quote version"):
+        TdxQuote.parse(bytes(blob))
 
 
 def test_real_intel_root_accepted_and_stranger_rejected() -> None:
@@ -346,4 +363,33 @@ def test_verify_tdx_quote_and_sev_snp_reject_malformed_expected_digests(
             require_platform=set(),
             forbid_platform=set(),
             reject_unrecognized_platform_bits="yes",  # type: ignore[arg-type]
+        )
+
+
+def test_verify_tdx_quote_uses_memoryview_nbytes_not_element_count(quote_and_root) -> None:
+    typed_mrtd = memoryview(array.array("I", [0x11111111] * 12))
+    typed_report_data = memoryview(array.array("I", [0x22222222] * 16))
+    verified = verify_tdx_quote(
+        quote_and_root["quote"],
+        trusted_roots=[quote_and_root["root"]],
+        expected_mrtd=typed_mrtd,
+        expected_report_data=typed_report_data,
+    )
+    assert verified.measurement == quote_and_root["mrtd"]
+    assert verified.report_data == quote_and_root["rd"]
+
+    oversized_mrtd = memoryview(array.array("I", [0] * 48))
+    with pytest.raises(ValueError, match="expected_mrtd"):
+        verify_tdx_quote(
+            quote_and_root["quote"],
+            trusted_roots=[quote_and_root["root"]],
+            expected_mrtd=oversized_mrtd,
+        )
+
+    oversized_report_data = memoryview(array.array("I", [0] * 64))
+    with pytest.raises(ValueError, match="expected_report_data"):
+        verify_tdx_quote(
+            quote_and_root["quote"],
+            trusted_roots=[quote_and_root["root"]],
+            expected_report_data=oversized_report_data,
         )
