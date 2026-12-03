@@ -46,6 +46,17 @@ def _verify_ecdsa(public_key: ec.EllipticCurvePublicKey, sig_rs: bytes, message:
     public_key.verify(encode_dss_signature(r, s), message, ec.ECDSA(SHA256()))
 
 
+def _normalize_expected_bytes(
+    value: bytes | bytearray | memoryview, *, field: str, size: int, label: str
+) -> bytes:
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError(f"{field} must be a {size}-byte {label}")
+    normalized = value.tobytes() if isinstance(value, memoryview) else bytes(value)
+    if len(normalized) != size:
+        raise ValueError(f"{field} must be a {size}-byte {label}")
+    return normalized
+
+
 def verify_tdx_quote(
     quote_bytes: bytes,
     *,
@@ -54,6 +65,21 @@ def verify_tdx_quote(
     expected_report_data: bytes | None = None,
 ) -> TdxQuote:
     """Appraise a TDX quote offline. Raises AttestationFailed on any failure."""
+    normalized_mrtd = (
+        _normalize_expected_bytes(expected_mrtd, field="expected_mrtd", size=48, label="TDX MRTD")
+        if expected_mrtd is not None
+        else None
+    )
+    normalized_report_data = (
+        _normalize_expected_bytes(
+            expected_report_data,
+            field="expected_report_data",
+            size=64,
+            label="TDX report_data value",
+        )
+        if expected_report_data is not None
+        else None
+    )
     quote = TdxQuote.parse(quote_bytes)
 
     if quote.tee_type != TEE_TYPE_TDX:
@@ -84,11 +110,11 @@ def verify_tdx_quote(
     except (InvalidSignature, ValueError) as exc:
         raise AttestationFailed("TDX quote signature failed to verify") from exc
 
-    if expected_mrtd is not None and quote.measurement != expected_mrtd:
+    if normalized_mrtd is not None and quote.measurement != normalized_mrtd:
         raise AttestationFailed(
             "MRTD does not match the expected value", detail=f"got {quote.measurement.hex()}"
         )
-    if expected_report_data is not None and quote.report_data != expected_report_data:
+    if normalized_report_data is not None and quote.report_data != normalized_report_data:
         raise AttestationFailed("report data does not match the expected binding")
 
     return quote

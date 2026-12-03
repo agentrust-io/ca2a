@@ -8,6 +8,7 @@ because a genuine report + VCEK pair requires real SEV-SNP hardware.
 
 from __future__ import annotations
 
+import array
 import os
 import struct
 from datetime import UTC, datetime, timedelta
@@ -231,6 +232,99 @@ def test_channel_verifier_refuses_invalid_svn_floor(minimum) -> None:
             vcek_chain=[],
             expected_measurement=b"\x11" * 48,
             min_guest_svn=minimum,
+            require_platform=set(),
+            forbid_platform=set(),
+        )
+
+
+def test_verify_sev_snp_report_uses_memoryview_nbytes_not_element_count(
+    synthetic_chain: dict,
+) -> None:
+    report = _make_report(
+        synthetic_chain["vcek_key"], measurement=b"\x11" * 48, report_data=b"\x22" * 64
+    )
+
+    typed_measurement = memoryview(array.array("I", [0x11111111] * 12))
+    typed_report_data = memoryview(array.array("I", [0x22222222] * 16))
+    parsed = verify_sev_snp_report(
+        report,
+        synthetic_chain["chain"],
+        trusted_roots=[synthetic_chain["root"]],
+        expected_measurement=typed_measurement,
+        expected_report_data=typed_report_data,
+    )
+    assert parsed.measurement == b"\x11" * 48
+    assert parsed.report_data == b"\x22" * 64
+
+    oversized_measurement = memoryview(array.array("I", [0] * 48))
+    with pytest.raises(ValueError, match="expected_measurement"):
+        verify_sev_snp_report(
+            report,
+            synthetic_chain["chain"],
+            trusted_roots=[synthetic_chain["root"]],
+            expected_measurement=oversized_measurement,
+        )
+
+    oversized_report_data = memoryview(array.array("I", [0] * 64))
+    with pytest.raises(ValueError, match="expected_report_data"):
+        verify_sev_snp_report(
+            report,
+            synthetic_chain["chain"],
+            trusted_roots=[synthetic_chain["root"]],
+            expected_report_data=oversized_report_data,
+        )
+
+
+def test_channel_verifier_requires_non_empty_certificate_lists(synthetic_chain: dict) -> None:
+    from ca2a_verify.sev_snp import sev_snp_verifier
+
+    with pytest.raises(ValueError, match="trusted_roots"):
+        sev_snp_verifier(
+            trusted_roots=[],
+            vcek_chain=synthetic_chain["chain"],
+            expected_measurement=b"\x11" * 48,
+            min_guest_svn=1,
+            require_platform=set(),
+            forbid_platform=set(),
+        )
+
+    with pytest.raises(ValueError, match="vcek_chain"):
+        sev_snp_verifier(
+            trusted_roots=[synthetic_chain["root"]],
+            vcek_chain=[],
+            expected_measurement=b"\x11" * 48,
+            min_guest_svn=1,
+            require_platform=set(),
+            forbid_platform=set(),
+        )
+
+
+@pytest.mark.parametrize("bad_expected_measurement", [48, 0, -1, object()])
+def test_channel_verifier_rejects_non_bytes_expected_measurement(
+    synthetic_chain: dict, bad_expected_measurement
+) -> None:
+    from ca2a_verify.sev_snp import sev_snp_verifier
+
+    with pytest.raises(ValueError, match="expected_measurement"):
+        sev_snp_verifier(
+            trusted_roots=[synthetic_chain["root"]],
+            vcek_chain=synthetic_chain["chain"],
+            expected_measurement=bad_expected_measurement,  # type: ignore[arg-type]
+            min_guest_svn=1,
+            require_platform=set(),
+            forbid_platform=set(),
+        )
+
+
+def test_channel_verifier_rejects_wrong_length_expected_measurement(synthetic_chain: dict) -> None:
+    from ca2a_verify.sev_snp import sev_snp_verifier
+
+    with pytest.raises(ValueError, match="expected_measurement"):
+        sev_snp_verifier(
+            trusted_roots=[synthetic_chain["root"]],
+            vcek_chain=synthetic_chain["chain"],
+            expected_measurement=b"\x11" * 47,
+            min_guest_svn=1,
             require_platform=set(),
             forbid_platform=set(),
         )

@@ -480,6 +480,26 @@ def test_tdx_attest_refuses_a_quote_that_is_not_tdx(
         TdxProvider().attest(PUBLIC_KEY, NONCE)
 
 
+def test_tdx_attest_refuses_a_non_v4_quote(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    root_key = ec.generate_private_key(ec.SECP256R1())
+
+    def make_outblob(data: bytes) -> bytes:
+        quote, _root = build_quote(b"\x11" * 48, data, root_key=root_key)
+        tampered = bytearray(quote)
+        tampered[0:2] = (3).to_bytes(2, "little")
+        return bytes(tampered)
+
+    install_fake_tsm(
+        monkeypatch, tmp_path, provider=tsm.PROVIDER_TDX_GUEST, make_outblob=make_outblob
+    )
+    device = tmp_path / "tdx_guest"
+    device.touch()
+    monkeypatch.setattr("ca2a_runtime.tee.tdx.TDX_GUEST_DEVICE", str(device))
+
+    with pytest.raises(AttestationFailed, match="unsupported TDX quote version"):
+        TdxProvider().attest(PUBLIC_KEY, NONCE)
+
+
 def test_tdx_attest_names_the_missing_device(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

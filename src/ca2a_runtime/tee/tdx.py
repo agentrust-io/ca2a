@@ -108,6 +108,11 @@ class TdxQuote:
                 detail=f"got {len(blob)} bytes, need at least {SIGNED_LEN + 4}",
             )
         version, _att_key_type, tee_type = struct.unpack_from("<HHI", blob, 0)
+        if version != 4:
+            raise AttestationFailed(
+                "unsupported TDX quote version",
+                detail=f"version={version}, expected 4",
+            )
         measurement = blob[MRTD_OFFSET : MRTD_OFFSET + MRTD_LEN]
         report_data = blob[REPORT_DATA_OFFSET : REPORT_DATA_OFFSET + REPORT_DATA_LEN]
 
