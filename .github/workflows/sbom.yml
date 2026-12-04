@@ -8,6 +8,7 @@ on:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: "true"
+  SYFT_VERSION: "1.57.2"
 
 permissions:
   contents: read
@@ -19,11 +20,51 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # Download Syft ourselves with retries, so a flaky GitHub CDN 504
+      # doesn't fail the whole job. No continue-on-error, so a real
+      # failure still fails the job (and a release).
+      - name: Install Syft (retried, checksum-verified)
+        run: |
+          set -euo pipefail
+          version="${SYFT_VERSION}"
+          arch="x64"
+          tarball="syft_${version}_linux_amd64.tar.gz"
+          base_url="https://github.com/anchore/syft/releases/download/v${version}"
+
+          attempt=1
+          max_attempts=3
+          until curl -sSfL -o "${tarball}" "${base_url}/${tarball}" \
+             && curl -sSfL -o checksums.txt "${base_url}/syft_${version}_checksums.txt"
+          do
+            echo "::warning::Syft download attempt ${attempt}/${max_attempts} failed"
+            if [ "${attempt}" -ge "${max_attempts}" ]; then
+              echo "::error::Unable to download Syft ${version} after ${max_attempts} attempts"
+              exit 1
+            fi
+            sleep $((attempt * 15))
+            attempt=$((attempt + 1))
+          done
+
+          grep " ${tarball}\$" checksums.txt | sha256sum -c -
+          tar -xzf "${tarball}" syft
+
+          # Put the binary where sbom-action's own Syft step looks for it,
+          # so it skips its own (non-retrying) download.
+          cache_dir="${RUNNER_TOOL_CACHE}/syft/${version}/${arch}"
+          mkdir -p "${cache_dir}"
+          install -m 0755 syft "${cache_dir}/syft"
+          touch "${RUNNER_TOOL_CACHE}/syft/${version}/${arch}.complete"
+
+          rm -f "${tarball}" checksums.txt syft
+
       - name: Generate SBOM
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
           format: spdx-json
           output-file: sbom.spdx.json
+          syft-version: "v${{ env.SYFT_VERSION }}"
+
       - name: Upload SBOM artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
