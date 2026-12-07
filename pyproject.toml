@@ -64,8 +64,8 @@ dev = [
     "agentrust-trace-tests>=0.4,<0.7",
     # The bridge and real HTTP loopback run in the normal CI matrix. Pin the
     # tested SDK/server surface here; the public a2a-sdk extra remains a range.
-    "a2a-sdk[http-server]==1.2.2",
-    "uvicorn==0.54.0",
+    "a2a-sdk[http-server]==1.4.0",
+    "uvicorn==0.55.0",
     "aiohttp>=3.14.3",
     "pyasn1>=0.6.5",
 ]
