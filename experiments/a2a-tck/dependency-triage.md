@@ -80,3 +80,17 @@ audit and result observations are retained in
 These observations do not replace the original historical table.
 
 Prepared with OpenAI Codex.
+
+## Filelock audit repair (2026-12-13)
+
+The differential CI job installs `experiments/a2a-tck/environment.txt`,
+independently of the development lock. Its `filelock==4.2.1` pin caused the
+installed-environment audit to fail. Update that pin to `4.3.0`, matching the
+filelock target in development update #326. All other SUT pins are unchanged.
+
+A fresh Python 3.12 environment installed the updated pins. `python -m pip check`
+reported no broken requirements and `python -m pip_audit` reported no known
+vulnerabilities on 2026-12-13. The comparator, SDK bridge and signed loopback
+suites passed 70 tests. These checks do not rerun the paired official TCK or
+update its historical result table, and do not audit the separate upstream
+TCK environment. No audit findings are suppressed.
