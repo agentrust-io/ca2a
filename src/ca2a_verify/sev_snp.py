@@ -35,6 +35,17 @@ from ca2a_runtime.tee.sev_snp import (
 __all__ = ["SEV_GUEST_DEVICE", "verify_cert_chain", "verify_sev_snp_report", "sev_snp_verifier"]
 
 
+def _normalize_expected_bytes(
+    value: bytes | bytearray | memoryview, *, field: str, size: int, label: str
+) -> bytes:
+    if not isinstance(value, (bytes, bytearray, memoryview)):
+        raise ValueError(f"{field} must be a {size}-byte {label}")
+    normalized = value.tobytes() if isinstance(value, memoryview) else bytes(value)
+    if len(normalized) != size:
+        raise ValueError(f"{field} must be a {size}-byte {label}")
+    return normalized
+
+
 def verify_cert_chain(chain: list[x509.Certificate], trusted_roots: list[x509.Certificate]) -> None:
     """Verify a leaf-to-root certificate chain against a set of trusted roots.
 
@@ -83,6 +94,28 @@ def verify_sev_snp_report(
     ``agent_manifest.PLATFORM_INFO_BITS``. Both default to ``None``, which
     appraises nothing and leaves prior behaviour unchanged.
     """
+    normalized_measurement = (
+        _normalize_expected_bytes(
+            expected_measurement,
+            field="expected_measurement",
+            size=48,
+            label="SNP measurement",
+        )
+        if expected_measurement is not None
+        else None
+    )
+    normalized_report_data = (
+        _normalize_expected_bytes(
+            expected_report_data,
+            field="expected_report_data",
+            size=64,
+            label="SNP report_data value",
+        )
+        if expected_report_data is not None
+        else None
+    )
+    if not isinstance(reject_unrecognized_platform_bits, bool):
+        raise ValueError("reject_unrecognized_platform_bits must be a boolean")
     report = SevSnpReport.parse(report_bytes)
 
     if report.signature_algo != SIG_ALGO_ECDSA_P384_SHA384:
@@ -104,12 +137,12 @@ def verify_sev_snp_report(
     except InvalidSignature as exc:
         raise AttestationFailed("SEV-SNP report signature failed to verify") from exc
 
-    if expected_measurement is not None and report.measurement != expected_measurement:
+    if normalized_measurement is not None and report.measurement != normalized_measurement:
         raise AttestationFailed(
             "measurement does not match the expected value",
             detail=f"got {report.measurement.hex()}",
         )
-    if expected_report_data is not None and report.report_data != expected_report_data:
+    if normalized_report_data is not None and report.report_data != normalized_report_data:
         raise AttestationFailed("report data does not match the expected binding")
 
     if require_platform or forbid_platform or reject_unrecognized_platform_bits:
@@ -150,12 +183,24 @@ def sev_snp_verifier(
     non-paravisor confidentiality profile always rejects POLICY.DEBUG and
     nonzero VMPL. GUEST_SVN is a guest-owner version floor, not firmware TCB.
     """
-    expected_measurement = bytes(expected_measurement)
+    if not isinstance(expected_measurement, (bytes, bytearray, memoryview)):
+        raise ValueError("expected_measurement must be a 48-byte SNP measurement")
+    expected_measurement = (
+        expected_measurement.tobytes()
+        if isinstance(expected_measurement, memoryview)
+        else bytes(expected_measurement)
+    )
     if len(expected_measurement) != 48:
         raise ValueError("expected_measurement must be a 48-byte SNP measurement")
     if type(min_guest_svn) is not int or not 0 <= min_guest_svn <= 0xFFFFFFFF:
         raise ValueError("min_guest_svn must be an unsigned 32-bit integer")
+    if not isinstance(reject_unrecognized_platform_bits, bool):
+        raise ValueError("reject_unrecognized_platform_bits must be a boolean")
     roots, chain = list(trusted_roots), list(vcek_chain)
+    if not roots:
+        raise ValueError("trusted_roots must be a non-empty certificate list")
+    if not chain:
+        raise ValueError("vcek_chain must be a non-empty certificate list")
     required, forbidden = set(require_platform), set(forbid_platform)
 
     def verify(report: AttestationReport, nonce: str) -> str:

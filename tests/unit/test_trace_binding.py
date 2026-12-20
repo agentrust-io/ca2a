@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from dataclasses import replace
 
 import pytest
 import rfc8785
@@ -157,6 +158,48 @@ def test_cross_check_ties_dag_to_chain() -> None:
     chain, keys = build_chain_with_keys(_THREE_HOP)
     records = emit_dag(_hops(chain, keys))
     cross_check_trace_dag(records, chain)  # does not raise
+
+
+@pytest.mark.parametrize(
+    ("times", "failure"),
+    [
+        ([1700000999, 1700001000, 1700001000], "not_before"),
+        ([1700001000, 1700001000, 1700002001], "not_after"),
+        ([1700001100, 1700001099, 1700001100], "parent iat"),
+    ],
+)
+def test_cross_check_rejects_invalid_hop_times(times, failure) -> None:
+    chain, keys = build_chain_with_keys(_THREE_HOP, not_before=1700001000, not_after=1700002000)
+    hops = [
+        replace(hop, iat=timestamp)
+        for hop, timestamp in zip(_hops(chain, keys), times, strict=True)
+    ]
+    records = emit_dag(hops)
+    verify_trace_dag(records, trusted_keys=_trusted(keys))
+    with pytest.raises(ProvenanceLinkBroken, match=failure):
+        cross_check_trace_dag(records, chain)
+
+
+def test_cross_check_accepts_inclusive_bounds_and_equal_times() -> None:
+    chain, keys = build_chain_with_keys(_THREE_HOP, not_before=1700001000, not_after=1700002000)
+    hops = [
+        replace(hop, iat=timestamp)
+        for hop, timestamp in zip(
+            _hops(chain, keys), [1700001000, 1700002000, 1700002000], strict=True
+        )
+    ]
+    records = emit_dag(hops)
+    verify_trace_dag(records, trusted_keys=_trusted(keys))
+    cross_check_trace_dag(records, chain)
+
+
+@pytest.mark.parametrize("bad_iat", [True, False, "1700001000", None, 1700001000.5])
+def test_cross_check_rejects_non_integer_iat(bad_iat: object) -> None:
+    chain, keys = build_chain_with_keys(_TWO_HOP)
+    records = emit_dag(_hops(chain, keys))
+    records[0] = {**records[0], "iat": bad_iat}
+    with pytest.raises(ProvenanceLinkBroken, match="record 0 iat must be an integer"):
+        cross_check_trace_dag(records, chain)
 
 
 def test_cross_check_rejects_credential_mismatch() -> None:
@@ -385,3 +428,55 @@ def test_non_object_record_is_invalid_not_a_crash(record: object) -> None:
     """
     with pytest.raises(TraceRecordInvalid, match="not a JSON object"):
         verify_trace_dag([record], trusted_keys=[])  # type: ignore[list-item]
+
+
+@pytest.mark.parametrize("param", ["d", "p", "q", "dp", "dq", "qi", "oth", "k"])
+def test_jwk_with_private_or_symmetric_parameter_rejected(param: str) -> None:
+    """Public verification JWKs must never carry private or symmetric key material."""
+    chain, keys = build_chain_with_keys([frozenset({"cap:a"})])
+    records = emit_dag(_hops(chain, keys))
+    root = records[0]
+    valid_jwk = dict(root["cnf"]["jwk"])
+    tainted_jwk = {**valid_jwk, param: "AAAA"}
+
+    with pytest.raises(TraceRecordInvalid, match="private or symmetric"):
+        verify_trace_dag([root], trusted_keys=[tainted_jwk])
+
+    tainted_record = {**root, "cnf": {"jwk": tainted_jwk}}
+    with pytest.raises(TraceRecordInvalid, match="private or symmetric"):
+        cross_check_trace_dag([tainted_record], chain)
+    with pytest.raises(TraceRecordInvalid):
+        verify_trace_dag([tainted_record], trusted_keys=[valid_jwk])
+
+    with pytest.raises(TraceRecordInvalid, match="cnf.jwk must be a JSON object"):
+        cross_check_trace_dag([{**root, "cnf": {"jwk": "not-a-dict"}}], chain)
+
+
+@pytest.mark.parametrize(
+    "bad_x",
+    [
+        "",
+        "A",
+        "AAAA=",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+A",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/A",
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA ",
+        # 43 chars where the final 4-bit group has non-zero trailing bits ('B' = 1).
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB",
+        # Valid canonical base64url of 31 bytes (42 chars) instead of 32 bytes.
+        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    ],
+)
+def test_non_canonical_or_wrong_length_jwk_x_rejected(bad_x: str) -> None:
+    """cnf.jwk 'x' and trusted JWK dicts must be canonical unpadded 32-byte base64url."""
+    key = generate_key()
+    root = sign_trace_record(
+        build_trace_record(
+            subject="spiffe://ca2a.example/root", iat=_NOW, context=_software_context()
+        ),
+        key,
+    )
+    bad_jwk = {"kty": "OKP", "crv": "Ed25519", "x": bad_x}
+    with pytest.raises(TraceRecordInvalid):
+        verify_trace_dag([root], trusted_keys=[bad_jwk])

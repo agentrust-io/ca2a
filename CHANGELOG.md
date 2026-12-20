@@ -9,13 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject RFC 7517 / RFC 7518 / RFC 8037 private or symmetric JWK members (`d`,
+  `p`, `q`, `dp`, `dq`, `qi`, `oth`, `k`) and enforce canonical unpadded 32-byte
+  base64url public keys in `ca2a_verify.dag` and `ca2a_runtime.agent_manifest`
+  (#267).
+- Reject lone UTF-16 surrogates (`U+D800..U+DFFF`) in `ca2a_runtime.canonical`
+  string values and object keys with a deterministic `ValueError` instead of
+  leaking `UnicodeEncodeError` (#267).
+- Reject duplicate JSON object member names when loading chain and revocation
+  files in `ca2a_verify.verify` (#267).
+- **Agent Manifest binding now checks which issuer a key may sign for**
+  (Agent Manifest spec 5.3.3). The trust anchor lists `issuers` per key, in the
+  same format as cMCP, and startup fails when no key lists any. Before, any
+  trusted key could vouch for a manifest from any issuer, and with
+  agent-manifest 0.16 every binding failed as `UNVERIFIABLE`. Existing trust
+  anchor files need an `issuers` array added to each key. The file is read with
+  cMCP's rules: issuers must be valid SPIFFE IDs; a repeated JSON key or
+  `key_id`, a `NaN` or `Infinity` is refused; and `private_key` and
+  `private_key_base64url` join the private members refused since #267. A key
+  with no `issuers` member or `"issuers": []` signs for no issuer.
+  `verify_agent_manifest_binding` now takes `trusted_key_issuers` as a required
+  keyword argument (pass the policy `load_agent_manifest_trust_policy`
+  returns), so no caller can leave it out by accident, and refuses a policy
+  that is not a map of key ids to SPIFFE ID lists, or that grants no issuer to
+  any key. CI now also runs the Agent Manifest tests on agent-manifest 0.11.1,
+  the oldest supported SDK. A trust anchor's `key_id`, when given, must be a
+  non-empty string; before, `false` or `null` silently meant "use the default".
+  A manifest is now read as cMCP reads one: a repeated JSON member or
+  `NaN`/`Infinity` is refused, since two readers could otherwise see two
+  documents behind one signature.
 - Raise the A2A SDK and development extras' `pyasn1` security floor to 0.6.5,
   alongside the development/CI hash lock, clearing four dependency-audit
   findings for 0.6.4.
-
 - Sealing to a low-order X25519 peer key raises `SealedChannelError`, consistent
   with other invalid channel keys, instead of leaking a backend `ValueError`.
   These keys were already refused; no ciphertext format or acceptance rule changes.
+- A future-dated revocation snapshot no longer satisfies an explicit
+  `max_revocation_staleness` policy. Effective signed revocations still take
+  precedence; callers receive `REVOCATION_STATUS_UNKNOWN` when freshness cannot
+  be established.
 
 ### Removed
 

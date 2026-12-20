@@ -62,6 +62,28 @@ def test_signed_path_authenticates(evidence, capsys):
     assert out["revocation"] == "not_checked"
 
 
+def test_backdated_signed_hop_is_not_authenticated(evidence, capsys):
+    chain, keys = evidence[:2]
+    context = HopContext.software(
+        model_provider="test",
+        model_id="test",
+        image_label="test",
+        policy_bundle_hash=digest(b"policy"),
+    )
+    records = emit_dag(
+        [
+            HopSpec(f"did:web:peer{i}", keys[i], context, timestamp, c.credential_id)
+            for i, (c, timestamp) in enumerate(
+                zip(chain, [1750000000, 1749999999, 1750000000], strict=True)
+            )
+        ]
+    )
+    rc, out = run(evidence, capsys, records)
+    assert rc == 1
+    assert out["verified"] is False
+    assert out["code"] == "PROVENANCE_LINK_BROKEN"
+
+
 def test_native_default_is_not_a_verification_success(evidence, capsys):
     rc, out = run(evidence, capsys, [r.body() for r in evidence[3]], "verify-dag")
     assert rc == 1
@@ -147,3 +169,56 @@ def test_untrusted_root_is_rejected(evidence, capsys):
 def test_malformed_signed_path_fails_closed(evidence, capsys, bad):
     rc, out = run(evidence, capsys, bad)
     assert rc == 1 and out["verified"] is False
+
+
+def test_cli_rejects_duplicate_json_keys_and_non_string_record_fields(evidence, capsys):
+    chain, _, _, native, chain_path, dag_path = evidence
+    # Duplicate key in DAG JSON
+    raw_rec = json.dumps(native[0].body())
+    dup_dag = "[" + raw_rec[:-1] + ', "decision": "allow", "decision": "deny"}]'
+    dag_path.write_text(dup_dag, encoding="utf-8")
+    rc = main(["verify-dag", "--dag", str(dag_path), "--structural-only"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1 and out["code"] == "PROVENANCE_LINK_BROKEN"
+
+    # String scope instead of list (previously split into characters)
+    bad_scope = native[0].body()
+    bad_scope["scope"] = "read"
+    dag_path.write_text(json.dumps([bad_scope]), encoding="utf-8")
+    rc = main(["verify-dag", "--dag", str(dag_path), "--structural-only"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1 and out["code"] == "PROVENANCE_LINK_BROKEN"
+
+    # Non-string record_id (previously coerced via str(...))
+    bad_id = native[0].body()
+    bad_id["record_id"] = 123
+    dag_path.write_text(json.dumps([bad_id]), encoding="utf-8")
+    rc = main(["verify-dag", "--dag", str(dag_path), "--structural-only"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1 and out["code"] == "PROVENANCE_LINK_BROKEN"
+
+    # Invalid decision value
+    bad_dec = native[0].body()
+    bad_dec["decision"] = "maybe"
+    dag_path.write_text(json.dumps([bad_dec]), encoding="utf-8")
+    rc = main(["verify-dag", "--dag", str(dag_path), "--structural-only"])
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1 and out["code"] == "PROVENANCE_LINK_BROKEN"
+
+    # Duplicate key in chain JSON
+    raw_cred = json.dumps(chain[0].body() | {"signature": chain[0].signature})
+    dup_chain = "[" + raw_cred[:-1] + ', "depth": 0}]'
+    chain_path.write_text(dup_chain, encoding="utf-8")
+    rc = main(
+        [
+            "verify-lineage",
+            "--dag",
+            str(dag_path),
+            "--chain",
+            str(chain_path),
+            "--trusted-root-issuer",
+            chain[0].issuer,
+        ]
+    )
+    out = json.loads(capsys.readouterr().out)
+    assert rc == 1 and out["code"] == "INVALID_CREDENTIAL"
