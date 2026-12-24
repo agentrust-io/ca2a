@@ -26,7 +26,7 @@ requires-python = ">=3.11"
 dependencies = [
     "cryptography>=50.0",
     "pyyaml>=6.0",
-    "cedarpy==4.12.2",
+    "cedarpy==4.12.3",
     # TRACE record models + RFC 8785 signing, reused rather than reimplemented
     # (see ROADMAP Tier 0). Pin a compatible minor; cross-repo skew is a known
     # risk documented in LIMITATIONS.md.
@@ -64,8 +64,8 @@ dev = [
     "agentrust-trace-tests>=0.4,<0.7",
     # The bridge and real HTTP loopback run in the normal CI matrix. Pin the
     # tested SDK/server surface here; the public a2a-sdk extra remains a range.
-    "a2a-sdk[http-server]==1.3.1",
-    "uvicorn==0.55.0",
+    "a2a-sdk[http-server]==1.4.1",
+    "uvicorn==0.58.0",
     "aiohttp>=3.14.3",
     "pyasn1>=0.6.5",
 ]
