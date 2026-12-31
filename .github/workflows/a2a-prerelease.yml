@@ -1,0 +1,40 @@
+name: A2A prerelease compatibility
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/a2a-prerelease.yml'
+      - 'requirements/a2a-prerelease.*'
+      - 'requirements/dev.in'
+      - 'pyproject.toml'
+      - 'src/ca2a_runtime/**'
+      - 'tests/unit/test_a2a_sdk_*.py'
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python-version: ['3.11', '3.12', '3.13']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install isolated prerelease dependencies
+        run: python -m pip install --require-hashes -r requirements/a2a-prerelease.txt
+      - name: Install local package
+        run: python -m pip install --no-deps -e .
+      - name: Check installed dependency consistency
+        run: python -m pip check
+      # This probes the existing metadata and Agent Card bridge. It does not
+      # establish A2A 1.1 task-generation or live-artifact conformance.
+      - name: Verify SDK bridge and loopback compatibility
+        run: python -m pytest tests/unit/test_a2a_sdk_bridge.py tests/unit/test_a2a_sdk_loopback.py -v --tb=short
